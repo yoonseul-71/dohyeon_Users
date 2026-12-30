@@ -245,7 +245,8 @@
       flex-shrink: 0;
     }
     .bar-col.year-col,
-    .bar-col.month-col {
+    .bar-col.month-col,
+    .bar-col.day-col {
       width: 118px;
     }
     .bar-meta {
@@ -1081,10 +1082,10 @@
           .map(d => ({
             label: d.date.slice(5).replace('-', '/'),
             val: Math.max(0, d.delta),
-            totalVal: null,
-            caption: `${d.date} (${d.days}일간 합계) : +${formatNum(d.delta)}명`,
+            totalVal: d.total,
+            caption: `${d.date} (${d.days}일간 합계) : +${formatNum(d.delta)}명 (누적 ${formatNum(d.total)}명)`,
             badgeHtml: '',
-            colClass: ''
+            colClass: 'day-col'
           }));
       }
 
