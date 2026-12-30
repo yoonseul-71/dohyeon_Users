@@ -401,6 +401,29 @@
       background: var(--accent-soft);
       color: var(--accent-dark);
     }
+    .dayoff-row {
+      margin-bottom: 10px;
+    }
+    .dayoff-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      cursor: pointer;
+      user-select: none;
+      background: var(--accent-soft);
+      padding: 6px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+    }
+    .dayoff-check input {
+      width: 15px;
+      height: 15px;
+      accent-color: var(--accent-dark);
+      cursor: pointer;
+    }
     .admin-form {
       display: flex;
       flex-wrap: wrap;
@@ -427,6 +450,11 @@
     }
     .field input:focus {
       border-color: var(--accent-dark);
+    }
+    .field input[readonly] {
+      background: #f3f6f9;
+      color: var(--sub);
+      cursor: not-allowed;
     }
     .btn-save {
       height: 40px;
@@ -615,6 +643,14 @@
         <div class="admin-title">🔧 관리자 <span class="sync-badge" id="syncBadge">로컬 모드</span></div>
         <button class="btn-sm" id="lockAdminBtn">닫기</button>
       </div>
+
+      <div class="dayoff-row">
+        <label class="dayoff-check" for="dayOffCheckbox">
+          <input type="checkbox" id="dayOffCheckbox" />
+          <span>휴방 (직전 데이터 유지)</span>
+        </label>
+      </div>
+
       <div class="admin-form">
         <div class="field">
           <label for="inputDate">날짜</label>
@@ -882,6 +918,42 @@
       return { curIdx, cur: TIERS[curIdx], next: TIERS[curIdx + 1] || null };
     }
 
+    function getPreviousRecord(date) {
+      if (!date) return null;
+      return [...records]
+        .filter(r => r.date < date && r.date !== editingDate)
+        .sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+    }
+
+    function applyDayOffState() {
+      const cb = document.getElementById('dayOffCheckbox');
+      const date = document.getElementById('inputDate').value;
+      const inputTotal = document.getElementById('inputTotal');
+
+      if (cb.checked) {
+        const prev = getPreviousRecord(date);
+        if (prev) {
+          inputTotal.value = prev.total;
+          inputTotal.readOnly = true;
+        } else {
+          inputTotal.value = '';
+          inputTotal.readOnly = true;
+          showStatus('직전 기록이 없어 휴방 값을 자동으로 채울 수 없습니다.');
+        }
+      } else {
+        inputTotal.readOnly = false;
+      }
+      updateDiffPreview();
+    }
+
+    function clearAdminInputs() {
+      document.getElementById('dayOffCheckbox').checked = false;
+      const inputTotal = document.getElementById('inputTotal');
+      inputTotal.value = '';
+      inputTotal.readOnly = false;
+      updateDiffPreview();
+    }
+
     function render(resetRoadmapPos = true) {
       const list = sortRecords(records);
       if (!list.length) {
@@ -1098,40 +1170,42 @@
 
     function updateDiffPreview() {
       const date = document.getElementById('inputDate').value;
-      const val = Number(document.getElementById('inputTotal').value);
+      const rawVal = document.getElementById('inputTotal').value;
+      const val = Number(rawVal);
       const preview = document.getElementById('adminDiffPreview');
-      if (!date || !val) {
+      if (!date || rawVal === '' || isNaN(val)) {
         preview.textContent = '날짜와 누적 총값을 입력하면 직전 기록 대비 변화가 표시됩니다.';
         return;
       }
-      const prev = [...records]
-        .filter(r => r.date < date && r.date !== editingDate)
-        .sort((a, b) => b.date.localeCompare(a.date))[0];
+      const prev = getPreviousRecord(date);
       if (!prev) {
         preview.textContent = '이전 기록이 없습니다. 첫 기준으로 저장됩니다.';
         return;
       }
       const diff = val - prev.total;
-      preview.textContent = `직전 기록(${prev.date}) 대비 ${diff >= 0 ? '+' : ''}${formatNum(diff)}명`;
+      preview.textContent = `직전 기록(${prev.date}) 대비 ${diff >= 0 ? '+' : ''}${formatNum(diff)}명${diff === 0 ? ' (휴방)' : ''}`;
     }
 
     function resetEditState() {
       editingDate = null;
       document.getElementById('saveRecordBtn').textContent = '저장';
       document.getElementById('cancelEditBtn').style.display = 'none';
-      updateDiffPreview();
+      clearAdminInputs();
     }
 
     window.editRecord = function(date) {
       const found = records.find(r => r.date === date);
       if (!found) return;
       editingDate = found.date;
+      document.getElementById('dayOffCheckbox').checked = false;
       document.getElementById('inputDate').value = found.date;
-      document.getElementById('inputTotal').value = found.total;
+      const inputTotal = document.getElementById('inputTotal');
+      inputTotal.readOnly = false;
+      inputTotal.value = found.total;
       document.getElementById('saveRecordBtn').textContent = '수정 저장';
       document.getElementById('cancelEditBtn').style.display = '';
       updateDiffPreview();
-      document.getElementById('inputTotal').focus();
+      inputTotal.focus();
     };
 
     window.deleteRecord = async function(date) {
@@ -1152,6 +1226,7 @@
       const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !panel.classList.contains('open');
       panel.classList.toggle('open', nextOpen);
       if (nextOpen) {
+        if (!editingDate) clearAdminInputs();
         panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
         showStatus('관리자 모드 열림');
       }
@@ -1185,10 +1260,24 @@
 
     document.getElementById('cancelEditBtn').addEventListener('click', resetEditState);
 
+    document.getElementById('dayOffCheckbox').addEventListener('change', applyDayOffState);
+
     document.getElementById('saveRecordBtn').addEventListener('click', async () => {
       const date = document.getElementById('inputDate').value;
-      const total = Number(document.getElementById('inputTotal').value);
-      if (!date || isNaN(total) || total < 0) {
+      const rawVal = document.getElementById('inputTotal').value;
+      const isDayOff = document.getElementById('dayOffCheckbox').checked;
+
+      let total = Number(rawVal);
+      if (isDayOff && rawVal === '') {
+        const prev = getPreviousRecord(date);
+        if (!prev) {
+          showStatus('직전 기록이 없어 휴방으로 저장할 수 없습니다.');
+          return;
+        }
+        total = prev.total;
+      }
+
+      if (!date || (rawVal === '' && !isDayOff) || isNaN(total) || total < 0) {
         showStatus('날짜와 올바른 누적 총값을 입력해 주세요.');
         return;
       }
@@ -1202,18 +1291,25 @@
         const idx = records.findIndex(r => r.date === date);
         if (idx >= 0) {
           records[idx].total = total;
-          showStatus(`${date} 수정됨`);
+          showStatus(isDayOff ? `${date} 휴방(직전값 유지) 수정됨` : `${date} 수정됨`);
         } else {
           records.push({ date, total });
-          showStatus(`${date} 추가됨`);
+          showStatus(isDayOff ? `${date} 휴방(직전값 유지) 추가됨` : `${date} 추가됨`);
         }
+        clearAdminInputs();
       }
 
       await pushToFirebase();
       render(true);
     });
 
-    document.getElementById('inputDate').addEventListener('change', updateDiffPreview);
+    document.getElementById('inputDate').addEventListener('change', () => {
+      if (document.getElementById('dayOffCheckbox').checked) {
+        applyDayOffState();
+      } else {
+        updateDiffPreview();
+      }
+    });
     document.getElementById('inputTotal').addEventListener('input', updateDiffPreview);
 
     document.getElementById('bulkToggle').addEventListener('click', () => {
@@ -1263,9 +1359,7 @@
     }
     const today = new Date().toISOString().slice(0, 10);
     document.getElementById('inputDate').value = today;
-    if (records.length) {
-      document.getElementById('inputTotal').value = records[records.length - 1].total;
-    }
+    clearAdminInputs();
     render(true);
     syncFromFirebase();
   </script>
