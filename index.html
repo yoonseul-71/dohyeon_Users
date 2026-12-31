@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
   <title>도현 누적 시청자</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/webfontworld/gmarket/GmarketSans.css" />
   <style>
@@ -386,6 +387,8 @@
       justify-content: space-between;
       align-items: center;
       margin-bottom: 14px;
+      gap: 8px;
+      flex-wrap: wrap;
     }
     .admin-title {
       font-size: 16px;
@@ -393,6 +396,12 @@
       display: flex;
       align-items: center;
       gap: 8px;
+    }
+    .admin-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
     }
     .sync-badge {
       font-size: 11px;
@@ -641,8 +650,13 @@
     <!-- Admin Panel -->
     <section class="card admin-panel" id="adminPanel">
       <div class="admin-head">
-        <div class="admin-title">🔧 관리자 <span class="sync-badge" id="syncBadge">로컬 모드</span></div>
-        <button class="btn-sm" id="lockAdminBtn">닫기</button>
+        <div class="admin-title">🔧 관리자 <span class="sync-badge" id="syncBadge">로컬 저장소</span></div>
+        <div class="admin-actions">
+          <button class="btn-sm" id="exportJsonBtn" type="button">JSON 내보내기</button>
+          <button class="btn-sm" id="importJsonBtn" type="button">JSON 불러오기</button>
+          <input type="file" id="jsonFileInput" accept="application/json,.json" style="display:none;" />
+          <button class="btn-sm" id="lockAdminBtn" type="button">닫기</button>
+        </div>
       </div>
 
       <div class="dayoff-row">
@@ -659,19 +673,19 @@
         </div>
         <div class="field" style="flex:1; min-width:180px;">
           <label for="inputTotal">그날의 누적 시청자 총값</label>
-          <input type="number" id="inputTotal" placeholder="예: 19889722" min="0" />
+          <input type="number" id="inputTotal" placeholder="예: 19943079" min="0" />
         </div>
-        <button class="btn-save" id="saveRecordBtn">저장</button>
-        <button class="btn-outline" id="cancelEditBtn" style="display:none; height:40px;">수정 취소</button>
+        <button class="btn-save" id="saveRecordBtn" type="button">저장</button>
+        <button class="btn-outline" id="cancelEditBtn" type="button" style="display:none; height:40px;">수정 취소</button>
       </div>
       <div class="admin-diff" id="adminDiffPreview">직전 기록 대비 변화가 여기에 표시됩니다.</div>
 
       <div class="bulk-toggle" id="bulkToggle">▶ 과거 기록 한꺼번에 넣기</div>
       <div class="bulk-box" id="bulkBox">
-        <textarea id="bulkTextarea" placeholder="한 줄에 하나씩 '날짜 총값' 형식으로 입력하세요.&#10;예시:&#10;2026-01-01 11385033&#10;2026-12-26 19889722"></textarea>
+        <textarea id="bulkTextarea" placeholder="한 줄에 하나씩 '날짜 총값' 형식으로 입력하세요.&#10;예시:&#10;2026-01-01 11385033&#10;2026-12-30 19943079"></textarea>
         <div class="bulk-actions">
           <span style="font-size:12px; color:var(--sub);">공백 또는 쉼표(,)로 구분 가능</span>
-          <button class="btn-outline" id="bulkImportBtn">일괄 추가</button>
+          <button class="btn-outline" id="bulkImportBtn" type="button">일괄 추가</button>
         </div>
       </div>
 
@@ -688,9 +702,7 @@
   </div>
 
   <script>
-    const FIREBASE_DB_URL = 'https://dohyeon-users-default-rtdb.asia-southeast1.firebasedatabase.app';
-    const FIREBASE_PATH = '/dohyeon_emblem_records.json';
-    const STORAGE_KEY = 'dohyeon_emblem_tracker_v1';
+    const STORAGE_KEY = 'dohyeon_emblem_tracker_local_v1';
     const MONTHLY_DAILY_START_DATE = '2027-01-01';
 
     const TIERS = [
@@ -826,74 +838,38 @@
       </svg>`;
     }
 
-    const DEFAULT_DATA = [
-      { date: '2026-01-01', total: 11385033 },
-      { date: '2026-12-26', total: 19889722 }
-    ];
-
-    let records = loadLocalRecords();
-    let chartMode = 'year';
-    let editingDate = null;
-    let isInitialRender = true;
-    const firebaseEnabled = Boolean(FIREBASE_DB_URL.trim());
-
-    function sortRecords(list) {
-      return [...list].sort((a, b) => a.date.localeCompare(b.date));
+    function normalizeRecords(list) {
+      if (!Array.isArray(list)) return [];
+      const map = new Map();
+      list.forEach((item) => {
+        if (!item || typeof item.date !== 'string') return;
+        const date = item.date.trim();
+        const total = Number(item.total);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(total) || total < 0) return;
+        map.set(date, { date, total });
+      });
+      return [...map.values()].sort((a, b) => a.date.localeCompare(b.date));
     }
 
     function loadLocalRecords() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return [...DEFAULT_DATA];
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) && parsed.length ? sortRecords(parsed) : [...DEFAULT_DATA];
+        if (!raw) return [];
+        return normalizeRecords(JSON.parse(raw));
       } catch {
-        return [...DEFAULT_DATA];
+        return [];
       }
     }
 
     function saveLocalRecords() {
-      records = sortRecords(records);
+      records = normalizeRecords(records);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
     }
 
-    async function syncFromFirebase() {
-      const badge = document.getElementById('syncBadge');
-      if (!firebaseEnabled) {
-        badge.textContent = '로컬 모드';
-        return;
-      }
-      try {
-        const url = FIREBASE_DB_URL.replace(/\/+$/, '') + FIREBASE_PATH;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error('FB fetch error');
-        const data = await res.json();
-        if (Array.isArray(data) && data.length) {
-          records = sortRecords(data);
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-          render(false);
-        }
-        badge.textContent = 'Firebase 동기화됨';
-      } catch {
-        badge.textContent = '로컬 폴백';
-      }
-    }
-
-    async function pushToFirebase() {
-      saveLocalRecords();
-      if (!firebaseEnabled) return;
-      try {
-        const url = FIREBASE_DB_URL.replace(/\/+$/, '') + FIREBASE_PATH;
-        await fetch(url, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(records)
-        });
-        document.getElementById('syncBadge').textContent = 'Firebase 동기화됨';
-      } catch {
-        document.getElementById('syncBadge').textContent = '로컬 폴백';
-      }
-    }
+    let records = loadLocalRecords();
+    let chartMode = 'year';
+    let editingDate = null;
+    let isInitialRender = true;
 
     function formatNum(n) {
       return Math.round(n).toLocaleString('ko-KR');
@@ -956,11 +932,21 @@
     }
 
     function render(resetRoadmapPos = true) {
-      const list = sortRecords(records);
+      const list = normalizeRecords(records);
       if (!list.length) {
-        document.getElementById('asOfDate').textContent = '기록 없음';
+        document.getElementById('asOfDate').textContent = '로컬 기록 없음 (관리자 모드에서 입력 또는 JSON 불러오기)';
         document.getElementById('heroTotal').textContent = '0명';
+        document.getElementById('curBadgeSvg').innerHTML = getEmblemSVG(TIERS[0]);
+        document.getElementById('curBadgeName').textContent = TIERS[0].name;
+        document.getElementById('nextBadgeSvg').innerHTML = getEmblemSVG(TIERS[1]);
+        document.getElementById('nextBadgeName').textContent = TIERS[1].name;
+        document.getElementById('progressFill').style.width = '0%';
+        document.getElementById('progSummary').textContent = '기록을 추가해 주세요.';
+        document.getElementById('progEta').textContent = '';
+        renderChart([]);
+        renderRoadmap(0, !resetRoadmapPos);
         renderAdminTable();
+        updateDiffPreview();
         return;
       }
 
@@ -1157,8 +1143,8 @@
           <td>${r.date}</td>
           <td class="num">${formatNum(r.total)}</td>
           <td class="actions">
-            <button class="btn-sm" onclick="editRecord('${r.date}')">수정</button>
-            <button class="btn-sm del" onclick="deleteRecord('${r.date}')">삭제</button>
+            <button class="btn-sm" type="button" onclick="editRecord('${r.date}')">수정</button>
+            <button class="btn-sm del" type="button" onclick="deleteRecord('${r.date}')">삭제</button>
           </td>
         </tr>`).join('');
     }
@@ -1209,14 +1195,10 @@
       inputTotal.focus();
     };
 
-    window.deleteRecord = async function(date) {
-      if (records.length <= 1) {
-        showStatus('최소 1개의 기록은 남겨야 합니다.');
-        return;
-      }
+    window.deleteRecord = function(date) {
       records = records.filter(r => r.date !== date);
       if (editingDate === date) resetEditState();
-      await pushToFirebase();
+      saveLocalRecords();
       render(true);
       showStatus(`${date} 삭제됨`);
     };
@@ -1254,6 +1236,48 @@
       footerSig.addEventListener(ev, () => clearTimeout(pressTimer));
     });
 
+    document.getElementById('exportJsonBtn').addEventListener('click', () => {
+      const payload = JSON.stringify(normalizeRecords(records), null, 2);
+      const blob = new Blob([payload], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `dohyeon-viewer-stats-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showStatus('JSON 백업 파일 내보내기 완료');
+    });
+
+    const jsonFileInput = document.getElementById('jsonFileInput');
+    document.getElementById('importJsonBtn').addEventListener('click', () => {
+      jsonFileInput.click();
+    });
+    jsonFileInput.addEventListener('change', async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const list = Array.isArray(parsed)
+          ? parsed
+          : (parsed && Array.isArray(parsed.records) ? parsed.records : null);
+        if (!list) {
+          showStatus('올바른 JSON 배열 형식이 아닙니다.');
+          return;
+        }
+        const merged = normalizeRecords([...records, ...list]);
+        records = merged;
+        saveLocalRecords();
+        resetEditState();
+        render(true);
+        showStatus(`JSON 병합 완료 (총 ${records.length}건)`);
+      } catch {
+        showStatus('JSON 파일을 읽지 못했습니다.');
+      } finally {
+        jsonFileInput.value = '';
+      }
+    });
+
     document.getElementById('lockAdminBtn').addEventListener('click', () => {
       resetEditState();
       toggleAdminPanel(false);
@@ -1263,7 +1287,7 @@
 
     document.getElementById('dayOffCheckbox').addEventListener('change', applyDayOffState);
 
-    document.getElementById('saveRecordBtn').addEventListener('click', async () => {
+    document.getElementById('saveRecordBtn').addEventListener('click', () => {
       const date = document.getElementById('inputDate').value;
       const rawVal = document.getElementById('inputTotal').value;
       const isDayOff = document.getElementById('dayOffCheckbox').checked;
@@ -1300,7 +1324,7 @@
         clearAdminInputs();
       }
 
-      await pushToFirebase();
+      saveLocalRecords();
       render(true);
     });
 
@@ -1320,7 +1344,7 @@
       toggle.textContent = (open ? '▼' : '▶') + ' 과거 기록 한꺼번에 넣기';
     });
 
-    document.getElementById('bulkImportBtn').addEventListener('click', async () => {
+    document.getElementById('bulkImportBtn').addEventListener('click', () => {
       const raw = document.getElementById('bulkTextarea').value.trim();
       if (!raw) return;
       let count = 0;
@@ -1337,7 +1361,7 @@
       });
       if (count > 0) {
         resetEditState();
-        await pushToFirebase();
+        saveLocalRecords();
         render(true);
         document.getElementById('bulkTextarea').value = '';
         showStatus(`${count}건 일괄 반영됨`);
@@ -1351,7 +1375,7 @@
         document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         chartMode = btn.dataset.mode;
-        renderChart(sortRecords(records));
+        renderChart(normalizeRecords(records));
       });
     });
 
@@ -1362,7 +1386,6 @@
     document.getElementById('inputDate').value = today;
     clearAdminInputs();
     render(true);
-    syncFromFirebase();
   </script>
 </body>
 </html>
